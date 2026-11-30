@@ -104,6 +104,11 @@ public class StockService {
 
     @Transactional
     public void deductOnSale(UUID productId, int quantity, UUID saleId) {
+        deductOnSale(productId, quantity, saleId, null);
+    }
+
+    /** Igual que una venta (referencia SALE, así la anulación lo repone); notes identifica las bajas. */
+    public void deductOnSale(UUID productId, int quantity, UUID saleId, String notes) {
         UserPrincipal principal = SecurityUtils.currentUser();
         User user = userService.getUserEntity(principal.getId());
         Company userCompany = user.getCompany();
@@ -122,6 +127,7 @@ public class StockService {
         movement.setType(StockMovementType.OUT);
         movement.setReferenceType(StockReferenceType.SALE);
         movement.setReferenceId(saleId);
+        movement.setNotes(notes);
         movement.setCompany(userCompany);
         movement.setCreatedBy(user);
         movement.setCreatedAt(OffsetDateTime.now());

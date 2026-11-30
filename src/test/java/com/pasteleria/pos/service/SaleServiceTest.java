@@ -211,6 +211,43 @@ class SaleServiceTest {
     }
 
     @Test
+    void writeOffIsNegativeSaleAtCostWithoutCash() {
+        UUID productId = UUID.randomUUID();
+        Product product = createProductWithCompany(productId, SELLER_COMPANY_ID, "Torta vencida", true);
+        when(productService.getActiveProduct(productId)).thenReturn(product);
+        when(saleRepository.save(any(Sale.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        SaleResponse response = saleService.createWriteOff(new com.pasteleria.pos.dto.WriteOffRequest(
+                List.of(new com.pasteleria.pos.dto.WriteOffRequest.Item(productId, 2)), "  Vencida  "));
+
+        // costo 50 x 2 = -100; la pérdida se cuenta una sola vez (ganancia = -100, no -200)
+        assertEquals(PaymentMethod.BAJA, response.paymentMethod());
+        assertEquals(new BigDecimal("-100.00"), response.total());
+        assertEquals(new BigDecimal("0.00"), response.cashAmount());
+        assertEquals(new BigDecimal("0.00"), response.costTotal());
+        assertEquals(new BigDecimal("-100.00"), response.profit());
+        assertEquals(new BigDecimal("-50.00"), response.items().get(0).unitPrice());
+        assertEquals("Vencida", response.detail());
+        verify(stockService).deductOnSale(eq(productId), eq(2), any(UUID.class), eq("Baja: Vencida"));
+    }
+
+    @Test
+    void writeOffRequiresReason() {
+        UUID productId = UUID.randomUUID();
+        assertThrows(ApiException.class, () -> saleService.createWriteOff(new com.pasteleria.pos.dto.WriteOffRequest(
+                List.of(new com.pasteleria.pos.dto.WriteOffRequest.Item(productId, 1)), "   ")));
+        verify(stockService, never()).deductOnSale(any(), org.mockito.ArgumentMatchers.anyInt(), any(), any());
+    }
+
+    @Test
+    void regularSaleCannotUseWriteOffMethod() {
+        UUID productId = UUID.randomUUID();
+        assertThrows(ApiException.class, () -> saleService.createSale(new CreateSaleRequest(
+                List.of(new SaleItemRequest(productId, 1, null, null)),
+                PaymentMethod.BAJA, null, null, null, null, null, null)));
+    }
+
+    @Test
     void buildItemsWithMatchingCompanySucceeds() {
         UUID productId = UUID.randomUUID();
         Product product = createProductWithCompany(productId, SELLER_COMPANY_ID, "Product A", true);

@@ -6,5 +6,7 @@ public enum PaymentMethod {
     TRANSFERENCIA,
     PEDIDOSYA,
     DEBITO,
-    QR
+    QR,
+    /** Baja de productos (se tiran): venta negativa a precio de costo, no mueve caja. */
+    BAJA
 }

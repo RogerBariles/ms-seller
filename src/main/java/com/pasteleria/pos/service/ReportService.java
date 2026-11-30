@@ -93,8 +93,9 @@ public class ReportService {
         totalCost = totalCost.setScale(2, RoundingMode.HALF_UP);
         BigDecimal totalProfit = totalAmount.subtract(totalCost).setScale(2, RoundingMode.HALF_UP);
 
+        long salesCount = soldSales.stream().filter(sale -> sale.getPaymentMethod() != PaymentMethod.BAJA).count();
         return new SalesReportResponse(
-                soldSales.size(),
+                salesCount,
                 totalAmount.setScale(2, RoundingMode.HALF_UP),
                 totalCost,
                 totalProfit,
@@ -131,6 +132,8 @@ public class ReportService {
                 resolveCategories(categories))
                 .stream()
                 .filter(sale -> !sale.isCancelled())
+                // Las bajas no son ventas: no entran en los rankings
+                .filter(sale -> sale.getPaymentMethod() != PaymentMethod.BAJA)
                 .toList();
 
         // Top 10 best-selling products

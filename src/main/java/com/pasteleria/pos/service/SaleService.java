@@ -15,6 +15,7 @@ import com.pasteleria.pos.domain.enums.UserRole;
 import com.pasteleria.pos.dto.CreateSaleRequest;
 import com.pasteleria.pos.dto.SaleItemRequest;
 import com.pasteleria.pos.dto.SaleResponse;
+import com.pasteleria.pos.dto.WriteOffRequest;
 import com.pasteleria.pos.exception.ApiException;
 import com.pasteleria.pos.mapper.DtoMapper;
 import com.pasteleria.pos.repository.SaleRepository;
@@ -76,6 +77,9 @@ public class SaleService {
 
     @Transactional
     public SaleResponse createSale(CreateSaleRequest request) {
+        if (request.paymentMethod() == PaymentMethod.BAJA) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Las bajas se registran con \"Dar de baja\"");
+        }
         validatePayment(request);
         DiscountType totalDiscountType = normalizeDiscountType(request.totalDiscountType(), request.totalDiscountValue());
         BigDecimal totalDiscountValue = normalizeDiscountValue(request.totalDiscountType(), request.totalDiscountValue());
@@ -164,6 +168,74 @@ public class SaleService {
         sale.setAccreditedAt(AccreditationDateCalculator.calculate(
                 sale.getPaymentMethod(), sale.getCreatedAt()));
 
+        return DtoMapper.toSaleResponse(saleRepository.save(sale));
+    }
+
+    /**
+     * Baja de productos que se tiran: venta negativa a precio de costo (método BAJA).
+     * El total es -(costo x cantidad) y el costo de los ítems queda en 0, así la pérdida
+     * (= costo) se cuenta una sola vez en ventas y en ganancia. No mueve caja ni efectivo.
+     */
+    @Transactional
+    public SaleResponse createWriteOff(WriteOffRequest request) {
+        String reason = request.detail() == null ? "" : request.detail().trim();
+        if (reason.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Indicá el motivo de la baja");
+        }
+        UserPrincipal principal = SecurityUtils.currentUser();
+        User seller = userService.getUserEntity(principal.getId());
+        if (principal.getRole() != UserRole.SUPER_ADMIN) {
+            cashRegisterService.getOpenCashRegisterForToday();
+        }
+        Shift shift = shiftService.getRequiredShiftForSale(principal);
+
+        Sale sale = new Sale();
+        sale.setId(UUID.randomUUID());
+        sale.setShift(shift);
+        sale.setSeller(seller);
+        sale.setCompany(seller.getCompany());
+        sale.setPaymentMethod(PaymentMethod.BAJA);
+        sale.setBirthday(false);
+        sale.setDetail(reason);
+
+        BigDecimal zero = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal total = zero;
+        List<SaleItem> items = new ArrayList<>();
+        for (WriteOffRequest.Item itemRequest : request.items()) {
+            Product product = productService.getActiveProduct(itemRequest.productId());
+            validateProductCompany(product, seller);
+            BigDecimal unitCost = product.getPurchasePrice() != null ? product.getPurchasePrice() : BigDecimal.ZERO;
+            BigDecimal unitAmount = unitCost.negate().setScale(2, RoundingMode.HALF_UP);
+            BigDecimal lineTotal = unitAmount.multiply(BigDecimal.valueOf(itemRequest.quantity()))
+                    .setScale(2, RoundingMode.HALF_UP);
+
+            SaleItem item = new SaleItem();
+            item.setId(UUID.randomUUID());
+            item.setSale(sale);
+            item.setProduct(product);
+            item.setProductName(product.getName());
+            item.setQuantity(itemRequest.quantity());
+            item.setUnitPrice(unitAmount);
+            item.setUnitPurchasePrice(zero);
+            item.setLineSubtotal(lineTotal);
+            item.setLineDiscount(zero);
+            item.setLineTotal(lineTotal);
+            items.add(item);
+            total = total.add(lineTotal);
+        }
+
+        for (SaleItem item : items) {
+            stockService.deductOnSale(item.getProduct().getId(), item.getQuantity(), sale.getId(), "Baja: " + reason);
+        }
+
+        sale.setItems(items);
+        sale.setSubtotal(total);
+        sale.setDiscountTotal(zero);
+        sale.setCustomerDiscount(zero);
+        sale.setTotal(total);
+        sale.setCashAmount(zero);
+        sale.setAccreditedAt(AccreditationDateCalculator.calculate(sale.getPaymentMethod(), sale.getCreatedAt()));
+        log.info("Baja de productos {}: usuario={} ítems={} total={}", sale.getId(), principal.getId(), items.size(), total);
         return DtoMapper.toSaleResponse(saleRepository.save(sale));
     }
 

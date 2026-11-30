@@ -3,6 +3,7 @@ package com.pasteleria.pos.controller;
 import com.pasteleria.pos.dto.CancelSaleRequest;
 import com.pasteleria.pos.dto.CreateSaleRequest;
 import com.pasteleria.pos.dto.SaleResponse;
+import com.pasteleria.pos.dto.WriteOffRequest;
 import com.pasteleria.pos.service.SaleService;
 import jakarta.validation.Valid;
 import java.util.UUID;
@@ -27,6 +28,12 @@ public class SaleController {
     @PostMapping
     public SaleResponse create(@Valid @RequestBody CreateSaleRequest request) {
         return saleService.createSale(request);
+    }
+
+    /** Dar de baja productos que se tiran (venta negativa a costo). Mismos roles que vender. */
+    @PostMapping("/write-off")
+    public SaleResponse writeOff(@Valid @RequestBody WriteOffRequest request) {
+        return saleService.createWriteOff(request);
     }
 
     @GetMapping("/{id}")

@@ -23,7 +23,7 @@ public final class AccreditationDateCalculator {
         return switch (paymentMethod) {
             case TARJETA, DEBITO, QR -> addBusinessDays(saleDate, CARD_BUSINESS_DAYS);
             case PEDIDOSYA -> saleDate.plusDays(PEDIDOSYA_CALENDAR_DAYS);
-            case EFECTIVO, TRANSFERENCIA -> saleDate;
+            case EFECTIVO, TRANSFERENCIA, BAJA -> saleDate;
         };
     }
 

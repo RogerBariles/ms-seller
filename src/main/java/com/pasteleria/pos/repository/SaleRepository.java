@@ -67,6 +67,7 @@ public interface SaleRepository extends JpaRepository<Sale, UUID> {
             SELECT COUNT(s) FROM Sale s
             WHERE s.shift.id = :shiftId
               AND s.status <> com.pasteleria.pos.domain.enums.SaleStatus.CANCELLED
+              AND s.paymentMethod <> com.pasteleria.pos.domain.enums.PaymentMethod.BAJA
             """)
     long countByShiftId(@Param("shiftId") UUID shiftId);
 
@@ -83,6 +84,7 @@ public interface SaleRepository extends JpaRepository<Sale, UUID> {
             SELECT COUNT(s) FROM Sale s
             WHERE s.shift.cashRegister.id = :cashRegisterId
               AND s.status <> com.pasteleria.pos.domain.enums.SaleStatus.CANCELLED
+              AND s.paymentMethod <> com.pasteleria.pos.domain.enums.PaymentMethod.BAJA
             """)
     long countByCashRegisterId(@Param("cashRegisterId") UUID cashRegisterId);
 
