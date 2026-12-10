@@ -20,6 +20,20 @@ public record CreateSaleRequest(
         @DecimalMin("0.01") BigDecimal manualTotal,
         @DecimalMin("0.00") BigDecimal cashAmount,
         /** Cliente asociado a la venta (opcional). */
-        UUID customerId
+        UUID customerId,
+        /** Cupón a canjear (opcional). Si viene, se ignoran los demás descuentos. */
+        String couponCode
 ) {
+    public CreateSaleRequest(
+            List<SaleItemRequest> items,
+            PaymentMethod paymentMethod,
+            Integer installments,
+            DiscountType totalDiscountType,
+            BigDecimal totalDiscountValue,
+            BigDecimal manualTotal,
+            BigDecimal cashAmount,
+            UUID customerId) {
+        this(items, paymentMethod, installments, totalDiscountType, totalDiscountValue,
+                manualTotal, cashAmount, customerId, null);
+    }
 }

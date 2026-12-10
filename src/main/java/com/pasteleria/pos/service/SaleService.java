@@ -55,6 +55,7 @@ public class SaleService {
     private final StockService stockService;
     private final ShiftCashMovementService cashMovementService;
     private final CustomerService customerService;
+    private final CouponService couponService;
 
     public SaleService(
             SaleRepository saleRepository,
@@ -64,7 +65,8 @@ public class SaleService {
             UserService userService,
             StockService stockService,
             ShiftCashMovementService cashMovementService,
-            CustomerService customerService) {
+            CustomerService customerService,
+            CouponService couponService) {
         this.saleRepository = saleRepository;
         this.productService = productService;
         this.shiftService = shiftService;
@@ -73,6 +75,7 @@ public class SaleService {
         this.stockService = stockService;
         this.cashMovementService = cashMovementService;
         this.customerService = customerService;
+        this.couponService = couponService;
     }
 
     @Transactional
@@ -84,6 +87,25 @@ public class SaleService {
         DiscountType totalDiscountType = normalizeDiscountType(request.totalDiscountType(), request.totalDiscountValue());
         BigDecimal totalDiscountValue = normalizeDiscountValue(request.totalDiscountType(), request.totalDiscountValue());
         DiscountCalculator.validateDiscount(totalDiscountType, totalDiscountValue);
+
+        // Cupón: no se acumula con otros descuentos. Se quitan los descuentos por ítem, el descuento
+        // general, el total manual y la bienvenida; el recargo de tarjeta se mantiene (no es descuento).
+        boolean hasCoupon = request.couponCode() != null && !request.couponCode().isBlank();
+        if (hasCoupon && request.paymentMethod() == PaymentMethod.PEDIDOSYA) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Los cupones no se pueden usar con Pedidos Ya");
+        }
+        List<SaleItemRequest> itemRequests = request.items();
+        BigDecimal manualTotal = request.manualTotal();
+        if (hasCoupon) {
+            itemRequests = itemRequests.stream()
+                    .map(i -> new SaleItemRequest(i.productId(), i.quantity(), null, null))
+                    .toList();
+            manualTotal = null;
+            if (totalDiscountType != DiscountType.PERCENTAGE_EXTRA) {
+                totalDiscountType = null;
+                totalDiscountValue = null;
+            }
+        }
 
         UserPrincipal principal = SecurityUtils.currentUser();
         User seller = userService.getUserEntity(principal.getId());
@@ -104,17 +126,21 @@ public class SaleService {
         sale.setTotalDiscountType(totalDiscountType);
         sale.setTotalDiscountValue(totalDiscountValue);
         sale.setBirthday(false);
+        if (hasCoupon) {
+            sale.setCoupon(couponService.redeem(request.couponCode()));
+        }
         boolean welcomeDiscount = false;
         if (request.customerId() != null) {
             sale.setCustomer(customerService.getEntity(request.customerId()));
-            welcomeDiscount = customerService.isFirstPurchase(request.customerId());
+            // Con cupón no hay bienvenida: queda pendiente para la próxima compra.
+            welcomeDiscount = !hasCoupon && customerService.isFirstPurchase(request.customerId());
             if (welcomeDiscount) {
                 // La bienvenida se usa una sola vez (se repone si se anula esta venta).
                 sale.getCustomer().setWelcomePending(false);
             }
         }
 
-        List<SaleItem> items = buildItems(sale, seller, request.items());
+        List<SaleItem> items = buildItems(sale, seller, itemRequests);
 
         // Deduct stock for each item sold
         for (SaleItem item : items) {
@@ -135,7 +161,7 @@ public class SaleService {
                 lineDiscountTotal,
                 totalDiscountType,
                 totalDiscountValue,
-                request.manualTotal(),
+                manualTotal,
                 cashPortion);
 
         if (totals.total().compareTo(BigDecimal.ZERO) <= 0) {
@@ -146,7 +172,7 @@ public class SaleService {
         // Con pago mixto se descuenta de la parte no efectivo; el efectivo nunca supera el total.
         // Con total manual, ese monto ya es el TOTAL a cobrar: la bienvenida se calcula sobre el
         // total automático solo para registrarla (incluida en el descuento total), sin restarla otra vez.
-        boolean manual = request.manualTotal() != null;
+        boolean manual = manualTotal != null;
         BigDecimal welcomeBase = manual ? afterLineDiscounts : totals.total();
         BigDecimal customerDiscount = welcomeDiscount
                 ? welcomeBase.multiply(WELCOME_DISCOUNT_PERCENT)
@@ -155,13 +181,22 @@ public class SaleService {
         if (manual) {
             customerDiscount = customerDiscount.min(totals.discountTotal().max(BigDecimal.ZERO));
         }
-        BigDecimal finalTotal = manual ? totals.total() : totals.total().subtract(customerDiscount);
+        // Cupón: porcentaje sobre el total (después del recargo, si hay).
+        BigDecimal couponDiscount = sale.getCoupon() != null
+                ? CouponService.discountFor(sale.getCoupon(), totals.total())
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal finalTotal = manual
+                ? totals.total()
+                : totals.total().subtract(customerDiscount).subtract(couponDiscount);
         BigDecimal finalCashPortion = cashPortion != null ? cashPortion.min(finalTotal) : null;
 
         sale.setItems(items);
         sale.setSubtotal(totals.subtotal());
-        sale.setDiscountTotal(manual ? totals.discountTotal() : totals.discountTotal().add(customerDiscount));
+        sale.setDiscountTotal(manual
+                ? totals.discountTotal()
+                : totals.discountTotal().add(customerDiscount).add(couponDiscount));
         sale.setCustomerDiscount(customerDiscount);
+        sale.setCouponDiscount(couponDiscount);
         sale.setTotal(finalTotal);
         sale.setCashAmount(MixedPaymentCalculator.resolveCashAmount(
                 request.paymentMethod(), finalCashPortion, finalTotal));
@@ -318,6 +353,10 @@ public class SaleService {
         if (sale.getCustomer() != null && sale.getCustomerDiscount() != null
                 && sale.getCustomerDiscount().compareTo(BigDecimal.ZERO) > 0) {
             sale.getCustomer().setWelcomePending(true);
+        }
+        if (sale.getCoupon() != null) {
+            // El cupón recupera el uso
+            couponService.release(sale.getCoupon());
         }
         sale.setStatus(SaleStatus.CANCELLED);
         sale.setDetail(reason);

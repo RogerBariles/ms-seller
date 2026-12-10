@@ -98,8 +98,33 @@ public class Sale {
     @JoinColumn(name = "customer_id")
     private Customer customer;
 
+    /** Cupón canjeado en la venta (opcional). */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "coupon_id")
+    private Coupon coupon;
+
+    /** Monto descontado por el cupón (incluido en discountTotal). */
+    @Column(name = "coupon_discount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal couponDiscount = BigDecimal.ZERO;
+
     @OneToMany(mappedBy = "sale", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<SaleItem> items = new ArrayList<>();
+
+    public Coupon getCoupon() {
+        return coupon;
+    }
+
+    public void setCoupon(Coupon coupon) {
+        this.coupon = coupon;
+    }
+
+    public BigDecimal getCouponDiscount() {
+        return couponDiscount;
+    }
+
+    public void setCouponDiscount(BigDecimal couponDiscount) {
+        this.couponDiscount = couponDiscount;
+    }
 
     public UUID getId() {
         return id;

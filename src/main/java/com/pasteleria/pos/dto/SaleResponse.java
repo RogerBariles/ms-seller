@@ -19,6 +19,10 @@ public record SaleResponse(
         BigDecimal discountTotal,
         /** Parte de discountTotal que corresponde al 5% de bienvenida del cliente. */
         BigDecimal customerDiscount,
+        /** Código del cupón canjeado (null si no hubo). */
+        String couponCode,
+        /** Parte de discountTotal que corresponde al cupón. */
+        BigDecimal couponDiscount,
         BigDecimal total,
         BigDecimal cashAmount,
         DiscountType totalDiscountType,

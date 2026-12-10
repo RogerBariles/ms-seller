@@ -57,6 +57,7 @@ class SaleServiceTest {
     private static final UUID SELLER_ID = UUID.randomUUID();
     private static final UUID SELLER_COMPANY_ID = UUID.randomUUID();
     private User seller;
+    private CouponService couponService;
     private MockedStatic<SecurityUtils> securityUtilsMock;
     private MockedStatic<SecurityContextHolder> securityContextHolderMock;
 
@@ -71,9 +72,10 @@ class SaleServiceTest {
         stockService = mock(StockService.class);
         cashMovementService = mock(ShiftCashMovementService.class);
         customerService = mock(CustomerService.class);
+        couponService = mock(CouponService.class);
         saleService = new SaleService(
                 saleRepository, productService, shiftService, cashRegisterService, userService, stockService,
-                cashMovementService, customerService);
+                cashMovementService, customerService, couponService);
 
         seller = createSeller();
         UserPrincipal principal = new UserPrincipal(seller);
@@ -245,6 +247,85 @@ class SaleServiceTest {
         assertThrows(ApiException.class, () -> saleService.createSale(new CreateSaleRequest(
                 List.of(new SaleItemRequest(productId, 1, null, null)),
                 PaymentMethod.BAJA, null, null, null, null, null, null)));
+    }
+
+    private com.pasteleria.pos.domain.entity.Coupon coupon(String code, String percent) {
+        com.pasteleria.pos.domain.entity.Coupon c = new com.pasteleria.pos.domain.entity.Coupon();
+        c.setId(UUID.randomUUID());
+        c.setCode(code);
+        c.setDiscountPercent(new BigDecimal(percent));
+        c.setUsageLimit(10);
+        c.setActive(true);
+        return c;
+    }
+
+    @Test
+    void couponReplacesOtherDiscountsAndAppliesToTotal() {
+        UUID productId = UUID.randomUUID();
+        Product product = createProductWithCompany(productId, SELLER_COMPANY_ID, "Product A", true);
+        when(productService.getActiveProduct(productId)).thenReturn(product);
+        when(saleRepository.save(any(Sale.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(couponService.redeem("promo15")).thenReturn(coupon("PROMO15", "15"));
+
+        // 2 x 100 con 50% por ítem y 10% general: el cupón los quita y aplica 15% sobre 200
+        SaleResponse response = saleService.createSale(new CreateSaleRequest(
+                List.of(new SaleItemRequest(productId, 2, com.pasteleria.pos.domain.enums.DiscountType.PERCENTAGE, new BigDecimal("50"))),
+                PaymentMethod.EFECTIVO, null,
+                com.pasteleria.pos.domain.enums.DiscountType.PERCENTAGE, new BigDecimal("10"),
+                null, null, null, "promo15"));
+
+        assertEquals("PROMO15", response.couponCode());
+        assertEquals(new BigDecimal("30.00"), response.couponDiscount());
+        assertEquals(new BigDecimal("170.00"), response.total());
+        assertEquals(new BigDecimal("30.00"), response.discountTotal());
+        assertEquals(new BigDecimal("0.00"), response.items().get(0).lineDiscount());
+    }
+
+    @Test
+    void couponIgnoresManualTotalAndWelcome() {
+        UUID productId = UUID.randomUUID();
+        Product product = createProductWithCompany(productId, SELLER_COMPANY_ID, "Product A", true);
+        when(productService.getActiveProduct(productId)).thenReturn(product);
+        when(saleRepository.save(any(Sale.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(couponService.redeem("PROMO10")).thenReturn(coupon("PROMO10", "10"));
+        com.pasteleria.pos.domain.entity.Customer customer = new com.pasteleria.pos.domain.entity.Customer();
+        customer.setId(UUID.randomUUID());
+        customer.setWelcomePending(true);
+        when(customerService.getEntity(customer.getId())).thenReturn(customer);
+        when(customerService.isFirstPurchase(customer.getId())).thenReturn(true);
+
+        SaleResponse response = saleService.createSale(new CreateSaleRequest(
+                List.of(new SaleItemRequest(productId, 1, null, null)),
+                PaymentMethod.EFECTIVO, null, null, null,
+                new BigDecimal("50"), null, customer.getId(), "PROMO10"));
+
+        assertEquals(new BigDecimal("90.00"), response.total());
+        assertEquals(new BigDecimal("0.00"), response.customerDiscount());
+        // La bienvenida no se usó: sigue pendiente para la próxima compra
+        assertEquals(true, customer.isWelcomePending());
+    }
+
+    @Test
+    void couponNotAllowedWithPedidosYa() {
+        UUID productId = UUID.randomUUID();
+        ApiException ex = assertThrows(ApiException.class, () -> saleService.createSale(new CreateSaleRequest(
+                List.of(new SaleItemRequest(productId, 1, null, null)),
+                PaymentMethod.PEDIDOSYA, null, null, null, null, null, null, "PROMO10")));
+        assertEquals("Los cupones no se pueden usar con Pedidos Ya", ex.getMessage());
+        verify(couponService, never()).redeem(any());
+    }
+
+    @Test
+    void cancellingSaleWithCouponReleasesTheUse() {
+        com.pasteleria.pos.domain.entity.Coupon promo = coupon("PROMO", "10");
+        Sale sale = saleWith(PaymentMethod.TARJETA, BigDecimal.ZERO, shiftWithStatus(ShiftStatus.CLOSED));
+        sale.setCoupon(promo);
+        when(saleRepository.findById(sale.getId())).thenReturn(Optional.of(sale));
+        when(saleRepository.saveAndFlush(any(Sale.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        saleService.cancelSale(sale.getId(), "Error de carga");
+
+        verify(couponService).release(promo);
     }
 
     @Test
