@@ -2,6 +2,7 @@ package com.pasteleria.pos.dto;
 
 import com.pasteleria.pos.domain.enums.DiscountType;
 import com.pasteleria.pos.domain.enums.PaymentMethod;
+import com.pasteleria.pos.domain.enums.RafflePrizeType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
@@ -22,7 +23,9 @@ public record CreateSaleRequest(
         /** Cliente asociado a la venta (opcional). */
         UUID customerId,
         /** Cupón a canjear (opcional). Si viene, se ignoran los demás descuentos. */
-        String couponCode
+        String couponCode,
+        /** Premio del sorteo ganado al asociar el cliente (opcional). */
+        RafflePrizeType rafflePrize
 ) {
     public CreateSaleRequest(
             List<SaleItemRequest> items,
@@ -34,6 +37,20 @@ public record CreateSaleRequest(
             BigDecimal cashAmount,
             UUID customerId) {
         this(items, paymentMethod, installments, totalDiscountType, totalDiscountValue,
-                manualTotal, cashAmount, customerId, null);
+                manualTotal, cashAmount, customerId, null, null);
+    }
+
+    public CreateSaleRequest(
+            List<SaleItemRequest> items,
+            PaymentMethod paymentMethod,
+            Integer installments,
+            DiscountType totalDiscountType,
+            BigDecimal totalDiscountValue,
+            BigDecimal manualTotal,
+            BigDecimal cashAmount,
+            UUID customerId,
+            String couponCode) {
+        this(items, paymentMethod, installments, totalDiscountType, totalDiscountValue,
+                manualTotal, cashAmount, customerId, couponCode, null);
     }
 }

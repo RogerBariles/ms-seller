@@ -2,6 +2,7 @@ package com.pasteleria.pos.service;
 
 import com.pasteleria.pos.config.AppConstants;
 import com.pasteleria.pos.domain.entity.Company;
+import com.pasteleria.pos.domain.entity.Customer;
 import com.pasteleria.pos.domain.entity.Product;
 import com.pasteleria.pos.domain.entity.Sale;
 import com.pasteleria.pos.domain.entity.SaleItem;
@@ -9,6 +10,7 @@ import com.pasteleria.pos.domain.entity.Shift;
 import com.pasteleria.pos.domain.entity.User;
 import com.pasteleria.pos.domain.enums.DiscountType;
 import com.pasteleria.pos.domain.enums.PaymentMethod;
+import com.pasteleria.pos.domain.enums.RafflePrizeType;
 import com.pasteleria.pos.domain.enums.SaleStatus;
 import com.pasteleria.pos.domain.enums.ShiftStatus;
 import com.pasteleria.pos.domain.enums.UserRole;
@@ -94,9 +96,18 @@ public class SaleService {
         if (hasCoupon && request.paymentMethod() == PaymentMethod.PEDIDOSYA) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Los cupones no se pueden usar con Pedidos Ya");
         }
+        Customer customer = request.customerId() != null ? customerService.getEntity(request.customerId()) : null;
+        // Con cupón no hay bienvenida: queda pendiente para la próxima compra.
+        boolean welcomeDiscount = customer != null && !hasCoupon && customerService.isFirstPurchase(request.customerId());
+        // Pedidos Ya ya lleva su propio descuento, por eso tampoco aplica el premio del sorteo.
+        boolean raffleBlocked = hasCoupon || welcomeDiscount || request.paymentMethod() == PaymentMethod.PEDIDOSYA;
+        RafflePrizeType rafflePrize = effectiveRafflePrize(request.rafflePrize(), customer, raffleBlocked);
+        // Los premios no acumulables (cumpleaños, 10% a 25%) reemplazan los demás descuentos, igual que el cupón.
+        boolean exclusiveDiscount = hasCoupon || (rafflePrize != null && !rafflePrize.isAccumulable());
+
         List<SaleItemRequest> itemRequests = request.items();
         BigDecimal manualTotal = request.manualTotal();
-        if (hasCoupon) {
+        if (exclusiveDiscount) {
             itemRequests = itemRequests.stream()
                     .map(i -> new SaleItemRequest(i.productId(), i.quantity(), null, null))
                     .toList();
@@ -129,14 +140,11 @@ public class SaleService {
         if (hasCoupon) {
             sale.setCoupon(couponService.redeem(request.couponCode()));
         }
-        boolean welcomeDiscount = false;
-        if (request.customerId() != null) {
-            sale.setCustomer(customerService.getEntity(request.customerId()));
-            // Con cupón no hay bienvenida: queda pendiente para la próxima compra.
-            welcomeDiscount = !hasCoupon && customerService.isFirstPurchase(request.customerId());
+        if (customer != null) {
+            sale.setCustomer(customer);
             if (welcomeDiscount) {
                 // La bienvenida se usa una sola vez (se repone si se anula esta venta).
-                sale.getCustomer().setWelcomePending(false);
+                customer.setWelcomePending(false);
             }
         }
 
@@ -185,18 +193,29 @@ public class SaleService {
         BigDecimal couponDiscount = sale.getCoupon() != null
                 ? CouponService.discountFor(sale.getCoupon(), totals.total())
                 : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        // Sorteo / cumpleaños: porcentaje fijo del premio. Los no acumulables ya limpiaron los demás descuentos.
+        BigDecimal raffleDiscount = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        if (rafflePrize != null) {
+            raffleDiscount = (manual ? afterLineDiscounts : totals.total()).multiply(rafflePrize.getPercent())
+                    .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+            if (manual) {
+                raffleDiscount = raffleDiscount.min(totals.discountTotal().max(BigDecimal.ZERO));
+            }
+        }
         BigDecimal finalTotal = manual
                 ? totals.total()
-                : totals.total().subtract(customerDiscount).subtract(couponDiscount);
+                : totals.total().subtract(customerDiscount).subtract(couponDiscount).subtract(raffleDiscount);
         BigDecimal finalCashPortion = cashPortion != null ? cashPortion.min(finalTotal) : null;
 
         sale.setItems(items);
         sale.setSubtotal(totals.subtotal());
         sale.setDiscountTotal(manual
                 ? totals.discountTotal()
-                : totals.discountTotal().add(customerDiscount).add(couponDiscount));
+                : totals.discountTotal().add(customerDiscount).add(couponDiscount).add(raffleDiscount));
         sale.setCustomerDiscount(customerDiscount);
         sale.setCouponDiscount(couponDiscount);
+        sale.setRafflePrize(rafflePrize);
+        sale.setRaffleDiscount(raffleDiscount);
         sale.setTotal(finalTotal);
         sale.setCashAmount(MixedPaymentCalculator.resolveCashAmount(
                 request.paymentMethod(), finalCashPortion, finalTotal));
@@ -204,6 +223,22 @@ public class SaleService {
                 sale.getPaymentMethod(), sale.getCreatedAt()));
 
         return DtoMapper.toSaleResponse(saleRepository.save(sale));
+    }
+
+    /**
+     * Premio con descuento del sorteo que se aplica a la venta, o null. Se ignora sin cliente, con cupón o
+     * bienvenida (el sorteo es solo para clientes que ya compraron) y si no es un premio con plata. El
+     * cumpleaños se revalida con la fecha real del cliente; el resto viene del sorteo del backend.
+     */
+    private static RafflePrizeType effectiveRafflePrize(RafflePrizeType requested, Customer customer, boolean blocked) {
+        if (requested == null || customer == null || blocked || !requested.isRaffleDiscount()) {
+            return null;
+        }
+        if (requested == RafflePrizeType.BIRTHDAY
+                && !RaffleService.isBirthday(customer, RaffleService.todayInArgentina())) {
+            return null;
+        }
+        return requested;
     }
 
     /**

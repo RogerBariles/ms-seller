@@ -28,6 +28,14 @@ public interface SaleRepository extends JpaRepository<Sale, UUID> {
             """)
     boolean customerHasPurchases(@Param("customerId") UUID customerId);
 
+    /** Cantidad de compras (no anuladas) del cliente: define su tramo de antigüedad en el sorteo. */
+    @Query("""
+            SELECT COUNT(s) FROM Sale s
+            WHERE s.customer.id = :customerId
+              AND s.status <> com.pasteleria.pos.domain.enums.SaleStatus.CANCELLED
+            """)
+    long countPurchasesByCustomer(@Param("customerId") UUID customerId);
+
     @Query("""
             SELECT COALESCE(SUM(s.total), 0) FROM Sale s
             WHERE s.shift.id = :shiftId AND s.paymentMethod = :paymentMethod

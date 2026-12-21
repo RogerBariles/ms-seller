@@ -19,6 +19,7 @@ import com.pasteleria.pos.domain.entity.Shift;
 import com.pasteleria.pos.domain.entity.User;
 import com.pasteleria.pos.domain.enums.PaymentMethod;
 import com.pasteleria.pos.domain.enums.ProductCategory;
+import com.pasteleria.pos.domain.enums.RafflePrizeType;
 import com.pasteleria.pos.domain.enums.SaleStatus;
 import com.pasteleria.pos.domain.enums.ShiftStatus;
 import com.pasteleria.pos.domain.enums.UserRole;
@@ -176,6 +177,87 @@ class SaleServiceTest {
 
         assertEquals(new BigDecimal("98.00"), response.total());
         assertEquals(new BigDecimal("2.00"), response.customerDiscount());
+    }
+
+    /** Venta de $100 de un cliente que ya compró, con premio del sorteo, descuento manual por ítem y cupón opcionales. */
+    private SaleResponse sellWithRafflePrize(
+            RafflePrizeType prize, java.time.LocalDate birthDate, BigDecimal itemPercentOff, String couponCode) {
+        UUID productId = UUID.randomUUID();
+        Product product = createProductWithCompany(productId, SELLER_COMPANY_ID, "Product A", true);
+        when(productService.getActiveProduct(productId)).thenReturn(product);
+        when(saleRepository.save(any(Sale.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        com.pasteleria.pos.domain.entity.Customer customer = new com.pasteleria.pos.domain.entity.Customer();
+        customer.setId(UUID.randomUUID());
+        customer.setBirthDate(birthDate);
+        when(customerService.getEntity(customer.getId())).thenReturn(customer);
+        when(customerService.isFirstPurchase(customer.getId())).thenReturn(false);
+        if (couponCode != null) {
+            com.pasteleria.pos.domain.entity.Coupon coupon = new com.pasteleria.pos.domain.entity.Coupon();
+            coupon.setCode(couponCode);
+            coupon.setDiscountPercent(new BigDecimal("10"));
+            when(couponService.redeem(couponCode)).thenReturn(coupon);
+        }
+        return saleService.createSale(new CreateSaleRequest(
+                List.of(new SaleItemRequest(productId, 1,
+                        itemPercentOff != null ? com.pasteleria.pos.domain.enums.DiscountType.PERCENTAGE : null,
+                        itemPercentOff)),
+                PaymentMethod.EFECTIVO, null, null, null, null, null, customer.getId(), couponCode, prize));
+    }
+
+    @Test
+    void accumulableRafflePrizeStacksWithItemDiscount() {
+        SaleResponse response = sellWithRafflePrize(
+                RafflePrizeType.DISCOUNT_4, java.time.LocalDate.of(1990, 1, 1), new BigDecimal("10"), null);
+
+        // 100 - 10% ítem = 90; 4% sobre 90 = 3.60
+        assertEquals(RafflePrizeType.DISCOUNT_4, response.rafflePrize());
+        assertEquals(new BigDecimal("3.60"), response.raffleDiscount());
+        assertEquals(new BigDecimal("86.40"), response.total());
+        assertEquals(new BigDecimal("13.60"), response.discountTotal());
+    }
+
+    @Test
+    void exclusiveRafflePrizeReplacesItemDiscount() {
+        SaleResponse response = sellWithRafflePrize(
+                RafflePrizeType.DISCOUNT_15, java.time.LocalDate.of(1990, 1, 1), new BigDecimal("10"), null);
+
+        // el descuento por ítem se descarta: 15% sobre 100
+        assertEquals(RafflePrizeType.DISCOUNT_15, response.rafflePrize());
+        assertEquals(new BigDecimal("15.00"), response.raffleDiscount());
+        assertEquals(new BigDecimal("85.00"), response.total());
+        assertEquals(new BigDecimal("15.00"), response.discountTotal());
+    }
+
+    @Test
+    void birthdayPrizeAppliesOnlyOnTheRealBirthday() {
+        java.time.LocalDate today = RaffleService.todayInArgentina();
+
+        SaleResponse onBirthday = sellWithRafflePrize(RafflePrizeType.BIRTHDAY, today.minusYears(30), null, null);
+        assertEquals(RafflePrizeType.BIRTHDAY, onBirthday.rafflePrize());
+        assertEquals(new BigDecimal("75.00"), onBirthday.total());
+
+        SaleResponse otherDay = sellWithRafflePrize(RafflePrizeType.BIRTHDAY, today.minusYears(30).plusDays(1), null, null);
+        assertEquals(null, otherDay.rafflePrize());
+        assertEquals(new BigDecimal("100.00"), otherDay.total());
+    }
+
+    @Test
+    void rafflePrizeIsIgnoredWithCoupon() {
+        SaleResponse response = sellWithRafflePrize(
+                RafflePrizeType.DISCOUNT_25, java.time.LocalDate.of(1990, 1, 1), null, "PROMO10");
+
+        assertEquals(null, response.rafflePrize());
+        assertEquals(new BigDecimal("0.00"), response.raffleDiscount());
+        assertEquals(new BigDecimal("10.00"), response.couponDiscount());
+    }
+
+    @Test
+    void physicalPrizeDoesNotChangeTheSale() {
+        SaleResponse response = sellWithRafflePrize(
+                RafflePrizeType.CANDLE, java.time.LocalDate.of(1990, 1, 1), null, null);
+
+        assertEquals(null, response.rafflePrize());
+        assertEquals(new BigDecimal("100.00"), response.total());
     }
 
     private com.pasteleria.pos.domain.entity.Customer lastCustomer;
