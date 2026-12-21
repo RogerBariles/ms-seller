@@ -2,6 +2,7 @@ package com.pasteleria.pos.domain.entity;
 
 import com.pasteleria.pos.domain.enums.DiscountType;
 import com.pasteleria.pos.domain.enums.PaymentMethod;
+import com.pasteleria.pos.domain.enums.RafflePrizeType;
 import com.pasteleria.pos.domain.enums.SaleStatus;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -107,8 +108,33 @@ public class Sale {
     @Column(name = "coupon_discount", nullable = false, precision = 12, scale = 2)
     private BigDecimal couponDiscount = BigDecimal.ZERO;
 
+    /** Premio con descuento ganado en el sorteo o por cumpleaños (null si no hubo). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "raffle_prize", length = 30)
+    private RafflePrizeType rafflePrize;
+
+    /** Monto descontado por el sorteo (incluido en discountTotal). */
+    @Column(name = "raffle_discount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal raffleDiscount = BigDecimal.ZERO;
+
     @OneToMany(mappedBy = "sale", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<SaleItem> items = new ArrayList<>();
+
+    public RafflePrizeType getRafflePrize() {
+        return rafflePrize;
+    }
+
+    public void setRafflePrize(RafflePrizeType rafflePrize) {
+        this.rafflePrize = rafflePrize;
+    }
+
+    public BigDecimal getRaffleDiscount() {
+        return raffleDiscount;
+    }
+
+    public void setRaffleDiscount(BigDecimal raffleDiscount) {
+        this.raffleDiscount = raffleDiscount;
+    }
 
     public Coupon getCoupon() {
         return coupon;

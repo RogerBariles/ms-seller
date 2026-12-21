@@ -137,6 +137,8 @@ public final class DtoMapper {
                 sale.getCustomerDiscount(),
                 sale.getCoupon() != null ? sale.getCoupon().getCode() : null,
                 sale.getCouponDiscount(),
+                sale.getRafflePrize(),
+                sale.getRaffleDiscount(),
                 sale.getTotal(),
                 sale.getCashAmount(),
                 sale.getTotalDiscountType(),

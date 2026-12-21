@@ -2,6 +2,7 @@ package com.pasteleria.pos.dto;
 
 import com.pasteleria.pos.domain.enums.DiscountType;
 import com.pasteleria.pos.domain.enums.PaymentMethod;
+import com.pasteleria.pos.domain.enums.RafflePrizeType;
 import com.pasteleria.pos.domain.enums.SaleStatus;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -23,6 +24,9 @@ public record SaleResponse(
         String couponCode,
         /** Parte de discountTotal que corresponde al cupón. */
         BigDecimal couponDiscount,
+        /** Premio con descuento del sorteo/cumpleaños (null si no hubo) y la parte de discountTotal que representa. */
+        RafflePrizeType rafflePrize,
+        BigDecimal raffleDiscount,
         BigDecimal total,
         BigDecimal cashAmount,
         DiscountType totalDiscountType,
